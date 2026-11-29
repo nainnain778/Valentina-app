@@ -29,7 +29,11 @@ class ScreenCaptureService : Service() {
             getSystemService(NotificationManager::class.java).createNotificationChannel(ch)
         }
         val notif = Notification.Builder(this, chId).setContentTitle("Valentina viendo pantalla").setSmallIcon(android.R.drawable.ic_menu_view).build()
-        startForeground(1, notif)
+        if (Build.VERSION.SDK_INT >= 29) {
+            startForeground(1, notif, android.content.pm.ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION)
+        } else {
+            startForeground(1, notif)
+        }
         val code = intent?.getIntExtra("code", Activity.RESULT_CANCELED) ?: return START_NOT_STICKY
         val data = intent.getParcelableExtra<Intent>("data") ?: return START_NOT_STICKY
         val mpm = getSystemService(Context.MEDIA_PROJECTION_SERVICE) as MediaProjectionManager
@@ -42,15 +46,35 @@ class ScreenCaptureService : Service() {
                 Thread.sleep(1500)
                 val img = reader.acquireLatestImage() ?: continue
                 val plane = img.planes.first()
-                val bmp = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, 1280, Bitmap.Config.ARGB_8888)
-                bmp.copyPixelsFromBuffer(plane.buffer)
+                val full = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, 1280, Bitmap.Config.ARGB_8888)
+                full.copyPixelsFromBuffer(plane.buffer)
                 img.close()
+                val bmp = Bitmap.createBitmap(full, 0, 0, 720, 1280)
                 val out = ByteArrayOutputStream()
                 bmp.compress(Bitmap.CompressFormat.JPEG, 60, out)
-                latestFrameB64 = "data:image/jpeg;base64," + Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+                full.recycle()
+                bmp.recycle()
+                val jpeg = out.toByteArray()
+                latestFrameB64 = "data:image/jpeg;base64," + Base64.encodeToString(jpeg, Base64.NO_WRAP)
+                postFrame(jpeg)
             }
         }
         return START_STICKY
     }
+
+    private fun postFrame(jpeg: ByteArray) {
+        try {
+            val c = java.net.URL("http://127.0.0.1:12393/screen-frame").openConnection() as java.net.HttpURLConnection
+            c.requestMethod = "POST"
+            c.doOutput = true
+            c.connectTimeout = 1000
+            c.readTimeout = 1000
+            c.setRequestProperty("Content-Type", "image/jpeg")
+            c.outputStream.use { it.write(jpeg) }
+            c.responseCode
+            c.disconnect()
+        } catch (e: Exception) { }
+    }
+
     override fun onDestroy() { running = false; latestFrameB64 = null; super.onDestroy() }
 }
